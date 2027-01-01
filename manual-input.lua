@@ -80,7 +80,6 @@ function updatevalue()
     value = value - (1 + delta * math.random() ^ 3 * 7) * globD
     value = value - globD * (1 + math.random() ^ 3 * 7)
     delta = delta + globD * (1 + math.random() * 4)
-    ttmc = 0
   end
 
   value = value + (random_float(-1, 1)) ^ 11 * 3

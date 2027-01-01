@@ -85,7 +85,6 @@ function changevalue()
     price = price - (1 + delta * math.random() ^ 3 * 7) * globD
     price = price - globD * (1 + math.random() ^ 3 * 7)
     delta = delta + globD * (1 + math.random() * 4)
-    ttmc = 0
   end
 
   price = price + (random_float(-1, 1)) ^ 11 * 3
