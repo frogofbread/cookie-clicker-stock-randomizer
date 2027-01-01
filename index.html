@@ -161,6 +161,7 @@
   th:first-child, td:first-child { text-align: left; }
   tbody tr:last-child td { border-bottom: none; }
   .save-bar { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .save-actions { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
   .save-bar .save-btn { width: 100%; min-height: 38px; font-size: 13px; }
   .empty { padding: 16px; color: var(--muted); font-size: 13px; text-align: center; }
   .stock-list { max-height: 240px; overflow: auto; border-radius: 9px; border: 1px solid var(--line); background: #17110d; }
@@ -294,7 +295,11 @@
           <span class="hint" id="historyCount">0 ticks</span>
         </div>
         <div class="save-bar">
-          <button id="saveTicks" class="save-btn" type="button">Save ticks to disk</button>
+          <div class="save-actions">
+            <button id="saveTicks" class="save-btn" type="button">Save ticks to disk</button>
+            <button id="importTicks" class="save-btn" type="button">Import CSV</button>
+          </div>
+          <input id="importFile" type="file" accept=".csv,text/csv" hidden>
           <span class="hint" id="saveStatus"></span>
         </div>
         <div class="table-scroll">
@@ -328,6 +333,7 @@
   var MODES = ['Stable', 'Slow rise', 'Slow fall', 'Fast rise', 'Fast fall', 'Chaotic'];
   var MODE_CHOICES = [0, 1, 1, 2, 2, 3, 4, 5];
   var STORAGE_KEY = 'stockRandomizer.stocks.v1';
+  var SESSION_KEY = 'stockRandomizer.session.v1';
   var HISTORY_LIMIT = 200;
   var SERIES_LIMIT = 60;
   var CSV_HEADER = 'tick,stock,price,mode,ttmc,delta';
@@ -352,6 +358,8 @@
   var newTickerEl = document.getElementById('newStockTicker');
   var saveBtn = document.getElementById('saveTicks');
   var saveStatusEl = document.getElementById('saveStatus');
+  var importBtn = document.getElementById('importTicks');
+  var importFileEl = document.getElementById('importFile');
   var runButtons = [
     document.getElementById('run1'),
     document.getElementById('run10'),
@@ -489,6 +497,7 @@
   var selectedStockIndex = -1;
   var history = [];
   var tickNumber = 0;
+  var savedSession = loadSession();
 
   function currentBankLevel() {
     return Math.max(1, parseInt(bankEl.value, 10) || 1);
@@ -498,6 +507,99 @@
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stocks));
     } catch (e) {}
+  }
+
+  function saveSession() {
+    try {
+      var stateMap = {};
+      stocks.forEach(function (s, i) {
+        var st = stockStates[i];
+        if (!st) return;
+        stateMap[s.key] = {
+          price: st.price,
+          mode: st.mode,
+          ttmc: st.ttmc,
+          delta: st.delta,
+          series: (st.series || []).slice(-SERIES_LIMIT)
+        };
+      });
+      window.localStorage.setItem(SESSION_KEY, JSON.stringify({
+        tickNumber: tickNumber,
+        selectedKey: (selectedStockIndex >= 0 && stocks[selectedStockIndex]) ? stocks[selectedStockIndex].key : null,
+        states: stateMap,
+        history: history.slice(-HISTORY_LIMIT)
+      }));
+    } catch (e) {}
+  }
+
+  function loadSession() {
+    var result = { selectedIndex: 0, loaded: false };
+    try {
+      var raw = window.localStorage.getItem(SESSION_KEY);
+      if (!raw) return result;
+      var data = JSON.parse(raw);
+      if (!data || typeof data !== 'object') return result;
+
+      if (data.states && typeof data.states === 'object') {
+        stocks.forEach(function (s, i) {
+          var saved = data.states[s.key];
+          if (!saved || typeof saved !== 'object') return;
+          var price = parseFloat(saved.price);
+          if (!isFinite(price)) return;
+          var st = makeDefaultState(i, 1);
+          st.price = price;
+          st.mode = clampInt(saved.mode, 0, MODES.length - 1, 0);
+          st.ttmc = clampInt(saved.ttmc, 1, 70, 1);
+          st.delta = parseFloat(saved.delta) || 0;
+          if (Array.isArray(saved.series)) {
+            st.series = saved.series.filter(function (v) { return isFinite(v); }).slice(-SERIES_LIMIT);
+          }
+          stockStates[i] = st;
+        });
+      }
+
+      var restoredHistory = [];
+      if (Array.isArray(data.history)) {
+        data.history.forEach(function (e) {
+          if (!e || typeof e !== 'object') return;
+          var tick = parseInt(e.tick, 10);
+          var price = parseFloat(e.price);
+          if (!isFinite(tick) || !isFinite(price)) return;
+          var ticker = cleanTicker(e.ticker) || 'UNKNOWN';
+          restoredHistory.push({
+            tick: tick,
+            key: typeof e.key === 'string' && e.key ? e.key : 'import-' + ticker,
+            name: cleanName(e.name) || ticker,
+            ticker: ticker,
+            price: price,
+            mode: clampInt(e.mode, 0, MODES.length - 1, 0),
+            ttmc: clampInt(e.ttmc, 1, 70, 1),
+            delta: parseFloat(e.delta) || 0
+          });
+        });
+        if (restoredHistory.length > HISTORY_LIMIT) {
+          restoredHistory = restoredHistory.slice(restoredHistory.length - HISTORY_LIMIT);
+        }
+      }
+      history = restoredHistory;
+
+      var maxTick = 0;
+      history.forEach(function (e) {
+        if (e.tick > maxTick) maxTick = e.tick;
+      });
+      tickNumber = Math.max(parseInt(data.tickNumber, 10) || 0, maxTick);
+
+      if (typeof data.selectedKey === 'string') {
+        for (var i = 0; i < stocks.length; i++) {
+          if (stocks[i].key === data.selectedKey) {
+            result.selectedIndex = i;
+            break;
+          }
+        }
+      }
+      result.loaded = true;
+    } catch (e) {}
+    return result;
   }
 
   function clampInt(value, min, max, fallback) {
@@ -708,6 +810,7 @@
     renderLatest(state);
     renderHistory();
     drawChart();
+    saveSession();
     if (fileSave.active) queueSaveLines(newLines);
     var scroll = document.querySelector('.table-scroll');
     if (scroll) scroll.scrollTop = scroll.scrollHeight;
@@ -829,6 +932,7 @@
     newTickerEl.value = '';
     rebuildStockSelect(stocks.length - 1);
     renderStockList();
+    saveSession();
     setStockMessage('Added ' + name + ' (' + ticker + ').', false);
   }
 
@@ -845,6 +949,7 @@
     saveStocks();
     rebuildStockSelect(next);
     renderStockList();
+    saveSession();
     setStockMessage('Removed ' + removed.name + '.', false);
   }
 
@@ -855,6 +960,7 @@
     saveStocks();
     rebuildStockSelect(-1);
     renderStockList();
+    saveSession();
     setStockMessage('Stock list cleared.', false);
   }
 
@@ -865,6 +971,7 @@
     saveStocks();
     rebuildStockSelect(0);
     renderStockList();
+    saveSession();
     setStockMessage('Restored the default stocks.', false);
   }
 
@@ -879,6 +986,202 @@
   function compactRow(entry) {
     return entry.tick + ',' + entry.ticker + ',' + trimNum(entry.price, 2) + ',' +
       entry.mode + ',' + entry.ttmc + ',' + trimNum(entry.delta, 3);
+  }
+
+  function parseMode(raw) {
+    if (raw == null) return null;
+    var text = String(raw).trim();
+    if (/^[0-5]$/.test(text)) return parseInt(text, 10);
+    var lower = text.toLowerCase();
+    for (var i = 0; i < MODES.length; i++) {
+      if (MODES[i].toLowerCase() === lower) return i;
+    }
+    return null;
+  }
+
+  function parseCsvLine(line) {
+    var out = [];
+    var cur = '';
+    var quoted = false;
+    for (var i = 0; i < line.length; i++) {
+      var ch = line.charAt(i);
+      if (quoted) {
+        if (ch === '"') {
+          if (line.charAt(i + 1) === '"') {
+            cur += '"';
+            i++;
+          } else {
+            quoted = false;
+          }
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"') {
+        quoted = true;
+      } else if (ch === ',') {
+        out.push(cur);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur);
+    return out;
+  }
+
+  function parseCsvText(text) {
+    var rawLines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+    var lines = [];
+    rawLines.forEach(function (line) {
+      var trimmed = line.trim();
+      if (trimmed && trimmed.charAt(0) !== '#') lines.push(trimmed);
+    });
+    if (lines.length === 0) return { rows: [], skipped: 0 };
+
+    var known = ['tick', 'stock', 'ticker', 'symbol', 'price', 'mode', 'ttmc', 'change in', 'delta'];
+    var first = parseCsvLine(lines[0]).map(function (v) { return v.trim().toLowerCase(); });
+    var headerHits = 0;
+    first.forEach(function (h) {
+      if (known.indexOf(h) !== -1) headerHits++;
+    });
+
+    var headerMap = null;
+    var start = 0;
+    if (headerHits >= 2) {
+      headerMap = {};
+      first.forEach(function (h, i) {
+        if (h === 'ticker' || h === 'stock' || h === 'symbol') headerMap.stock = i;
+        else if (h === 'tick' || h === 'tickno' || h === 'tick_no') headerMap.tick = i;
+        else if (h === 'price') headerMap.price = i;
+        else if (h === 'mode') headerMap.mode = i;
+        else if (h === 'ttmc' || h === 'change in') headerMap.ttmc = i;
+        else if (h === 'delta') headerMap.delta = i;
+      });
+      start = 1;
+    }
+
+    var rows = [];
+    var skipped = 0;
+    for (var i = start; i < lines.length; i++) {
+      var cells = parseCsvLine(lines[i]).map(function (v) { return v.trim(); });
+      function cell(name, fallbackIndex) {
+        if (headerMap) {
+          var idx = headerMap[name];
+          return typeof idx === 'number' ? cells[idx] : undefined;
+        }
+        return cells[fallbackIndex];
+      }
+      var tick = parseInt(cell('tick', 0), 10);
+      var price = parseFloat(cell('price', 2));
+      var mode = parseMode(cell('mode', 3));
+      if (!isFinite(tick) || tick < 0 || !isFinite(price) || mode == null) {
+        skipped++;
+        continue;
+      }
+      var ttmc = clampInt(cell('ttmc', 4), 1, 70, 1);
+      var delta = parseFloat(cell('delta', 5));
+      if (!isFinite(delta)) delta = 0;
+      var ticker = cleanTicker(cell('stock', 1)) || 'UNKNOWN';
+      rows.push({
+        tick: tick,
+        ticker: ticker,
+        price: price,
+        mode: mode,
+        ttmc: ttmc,
+        delta: delta
+      });
+    }
+    return { rows: rows, skipped: skipped };
+  }
+
+  function readFileText(file, done) {
+    if (typeof file.text === 'function') {
+      file.text().then(function (text) {
+        done(null, text);
+      }, function (err) {
+        done(err);
+      });
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function () { done(null, String(reader.result || '')); };
+    reader.onerror = function () { done(reader.error || new Error('read failed')); };
+    reader.readAsText(file);
+  }
+
+  function importCsvText(text) {
+    var parsed = parseCsvText(text);
+    if (parsed.rows.length === 0) {
+      setSaveStatus(parsed.skipped ? 'No valid tick rows found (' + parsed.skipped + ' skipped).' : 'No tick rows found in that CSV.');
+      return;
+    }
+
+    var byTicker = {};
+    stocks.forEach(function (s, i) { byTicker[s.ticker] = i; });
+
+    var importedEntries = [];
+    var byKey = {};
+    var maxTick = 0;
+    parsed.rows.forEach(function (row) {
+      var idx = byTicker[row.ticker];
+      var stock = idx != null ? stocks[idx] : null;
+      var key = stock ? stock.key : 'import-' + row.ticker;
+      var entry = {
+        tick: row.tick,
+        key: key,
+        name: stock ? stock.name : row.ticker,
+        ticker: row.ticker,
+        price: row.price,
+        mode: row.mode,
+        ttmc: row.ttmc,
+        delta: row.delta
+      };
+      importedEntries.push(entry);
+      if (row.tick > maxTick) maxTick = row.tick;
+      if (stock) {
+        if (!byKey[key]) byKey[key] = [];
+        byKey[key].push(entry);
+      }
+    });
+
+    var matchedCount = 0;
+    Object.keys(byKey).forEach(function (key) {
+      var idx = -1;
+      for (var i = 0; i < stocks.length; i++) {
+        if (stocks[i].key === key) { idx = i; break; }
+      }
+      if (idx < 0) return;
+      var list = byKey[key];
+      var last = list[list.length - 1];
+      var st = stockStates[idx];
+      if (!st) {
+        st = makeDefaultState(idx, currentBankLevel());
+        stockStates[idx] = st;
+      }
+      st.price = last.price;
+      st.mode = last.mode;
+      st.ttmc = last.ttmc;
+      st.delta = last.delta;
+      st.series = list.slice(Math.max(0, list.length - SERIES_LIMIT)).map(function (e) { return e.price; });
+      matchedCount++;
+    });
+
+    var totalImported = importedEntries.length;
+    importedEntries.forEach(function (entry) { history.push(entry); });
+    if (history.length > HISTORY_LIMIT) {
+      history = history.slice(history.length - HISTORY_LIMIT);
+    }
+    tickNumber = Math.max(tickNumber, maxTick);
+
+    loadSelectedStock();
+    renderHistory();
+    saveSession();
+
+    var message = 'Imported ' + totalImported + ' ticks';
+    if (matchedCount) message += ' · updated ' + matchedCount + ' stock state' + (matchedCount === 1 ? '' : 's');
+    if (totalImported > history.length) message += ' · kept latest ' + history.length;
+    if (parsed.skipped) message += ' · skipped ' + parsed.skipped + ' rows';
+    setSaveStatus(message + '.');
   }
 
   function fileStamp() {
@@ -1070,6 +1373,7 @@
     }
     renderLatest(readState());
     drawChart();
+    saveSession();
   });
 
   document.getElementById('clear').addEventListener('click', function () {
@@ -1078,9 +1382,32 @@
     stockStates.forEach(function (st) { st.series = []; });
     renderHistory();
     drawChart();
+    saveSession();
   });
 
   document.getElementById('saveTicks').addEventListener('click', startFileSave);
+  importBtn.addEventListener('click', function () {
+    importFileEl.value = '';
+    importFileEl.click();
+  });
+  importFileEl.addEventListener('change', function () {
+    var file = importFileEl.files && importFileEl.files[0];
+    if (!file) return;
+    readFileText(file, function (err, text) {
+      importFileEl.value = '';
+      if (err) {
+        setSaveStatus('Could not read that file: ' + (err.message || 'unknown error') + '.');
+        return;
+      }
+      importCsvText(text);
+    });
+  });
+  [priceEl, modeEl, ttmcEl, deltaEl].forEach(function (el) {
+    el.addEventListener('change', function () {
+      stashSelectedInputs();
+      saveSession();
+    });
+  });
   document.getElementById('addStock').addEventListener('click', addStock);
   document.getElementById('clearStocks').addEventListener('click', clearStocks);
   document.getElementById('restoreStocks').addEventListener('click', restoreStocks);
@@ -1107,6 +1434,7 @@
     if (!isFinite(next) || next < 0 || next >= stocks.length) next = 0;
     selectedStockIndex = next;
     loadSelectedStock();
+    saveSession();
   });
 
   if (fileSave.supported) {
@@ -1116,7 +1444,7 @@
   }
   renderSaveUi();
   renderHistory();
-  rebuildStockSelect(stocks.length ? 0 : -1);
+  rebuildStockSelect(stocks.length ? savedSession.selectedIndex : -1);
   renderStockList();
   drawChart();
 })();
