@@ -366,6 +366,13 @@
     document.getElementById('run10'),
     document.getElementById('run60')
   ];
+  var resetBtn = document.getElementById('reset');
+  var clearBtn = document.getElementById('clear');
+  var addStockBtn = document.getElementById('addStock');
+  var clearStocksBtn = document.getElementById('clearStocks');
+  var restoreStocksBtn = document.getElementById('restoreStocks');
+  var resetSavedBtn = document.getElementById('resetSaved');
+  var tableScroll = document.querySelector('.table-scroll');
   var canvas = document.getElementById('chart');
   var ctx = canvas.getContext('2d');
 
@@ -680,7 +687,7 @@
     outDelta.className = 'v ' + priceClass(state.delta);
   }
 
-  function addHistoryRow(entry) {
+  function buildHistoryRow(entry) {
     var tr = document.createElement('tr');
     var cells = [
       String(entry.tick),
@@ -690,24 +697,32 @@
       String(entry.ttmc),
       (entry.delta >= 0 ? '+' : '') + entry.delta.toFixed(4)
     ];
-    cells.forEach(function (text, i) {
+    for (var i = 0; i < cells.length; i++) {
       var td = document.createElement('td');
-      td.textContent = text;
+      td.textContent = cells[i];
       if (i === 5) td.className = priceClass(entry.delta);
       tr.appendChild(td);
-    });
-    historyBody.appendChild(tr);
+    }
+    return tr;
   }
 
   function renderHistory() {
+    var frag = document.createDocumentFragment();
     if (history.length === 0) {
-      historyBody.innerHTML = '<tr><td colspan="6" class="empty">No ticks run yet.</td></tr>';
+      var tr = document.createElement('tr');
+      var td = document.createElement('td');
+      td.colSpan = 6;
+      td.className = 'empty';
+      td.textContent = 'No ticks run yet.';
+      tr.appendChild(td);
+      frag.appendChild(tr);
     } else {
-      historyBody.innerHTML = '';
-      history.forEach(function (entry) {
-        addHistoryRow(entry);
-      });
+      for (var i = 0; i < history.length; i++) {
+        frag.appendChild(buildHistoryRow(history[i]));
+      }
     }
+    historyBody.textContent = '';
+    historyBody.appendChild(frag);
     historyCount.textContent = history.length + (history.length === 1 ? ' tick' : ' ticks');
   }
 
@@ -727,8 +742,12 @@
       return;
     }
 
-    var min = Math.min.apply(null, series);
-    var max = Math.max.apply(null, series);
+    var min = series[0];
+    var max = series[0];
+    for (var i = 1; i < series.length; i++) {
+      if (series[i] < min) min = series[i];
+      if (series[i] > max) max = series[i];
+    }
     if (max - min < 0.5) { max += 0.25; min -= 0.25; }
     var pad = 10;
     var plotW = w - pad * 2;
@@ -748,12 +767,12 @@
     ctx.lineWidth = 2;
     ctx.lineJoin = 'round';
     ctx.beginPath();
-    series.forEach(function (p, i) {
-      var x = pad + (plotW * i) / (series.length - 1);
-      var y = pad + plotH - ((p - min) / (max - min)) * plotH;
-      if (i === 0) ctx.moveTo(x, y);
+    for (var j = 0; j < series.length; j++) {
+      var x = pad + (plotW * j) / (series.length - 1);
+      var y = pad + plotH - ((series[j] - min) / (max - min)) * plotH;
+      if (j === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
-    });
+    }
     ctx.stroke();
 
     var last = series[series.length - 1];
@@ -777,6 +796,7 @@
     if (!stock || !st) return;
 
     var series = st.series;
+    var saveActive = fileSave.active;
     var newLines = [];
     for (var i = 0; i < count; i++) {
       tick(state);
@@ -794,7 +814,7 @@
         delta: state.delta
       };
       history.push(entry);
-      newLines.push(compactRow(entry));
+      if (saveActive) newLines.push(compactRow(entry));
     }
 
     st.price = state.price;
@@ -812,9 +832,8 @@
     renderHistory();
     drawChart();
     saveSession();
-    if (fileSave.active) queueSaveLines(newLines);
-    var scroll = document.querySelector('.table-scroll');
-    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+    if (saveActive) queueSaveLines(newLines);
+    if (tableScroll) tableScroll.scrollTop = tableScroll.scrollHeight;
   }
 
   function updateRunButtons() {
@@ -837,14 +856,15 @@
   }
 
   function renderStockList() {
-    stockListEl.innerHTML = '';
+    var frag = document.createDocumentFragment();
     if (stocks.length === 0) {
       var empty = document.createElement('div');
       empty.className = 'empty';
       empty.textContent = 'No stocks. Add one below or restore the defaults.';
-      stockListEl.appendChild(empty);
+      frag.appendChild(empty);
     } else {
-      stocks.forEach(function (s, i) {
+      for (var i = 0; i < stocks.length; i++) {
+        var s = stocks[i];
         var row = document.createElement('div');
         row.className = 'stock-row';
 
@@ -870,9 +890,11 @@
 
         row.appendChild(label);
         row.appendChild(remove);
-        stockListEl.appendChild(row);
-      });
+        frag.appendChild(row);
+      }
     }
+    stockListEl.textContent = '';
+    stockListEl.appendChild(frag);
     stockCountEl.textContent = stocks.length + (stocks.length === 1 ? ' stock' : ' stocks');
   }
 
@@ -888,23 +910,27 @@
   }
 
   function rebuildStockSelect(index) {
-    stockEl.innerHTML = '';
+    var frag = document.createDocumentFragment();
     if (stocks.length === 0) {
       var none = document.createElement('option');
       none.value = '';
       none.textContent = 'No stocks';
-      stockEl.appendChild(none);
+      frag.appendChild(none);
+      stockEl.textContent = '';
+      stockEl.appendChild(frag);
       selectedStockIndex = -1;
       updateRunButtons();
       loadSelectedStock();
       return;
     }
-    stocks.forEach(function (s, i) {
+    for (var i = 0; i < stocks.length; i++) {
       var opt = document.createElement('option');
       opt.value = String(i);
-      opt.textContent = (i + 1) + '. ' + s.name + ' (' + s.ticker + ')';
-      stockEl.appendChild(opt);
-    });
+      opt.textContent = (i + 1) + '. ' + stocks[i].name + ' (' + stocks[i].ticker + ')';
+      frag.appendChild(opt);
+    }
+    stockEl.textContent = '';
+    stockEl.appendChild(frag);
     if (index == null || index < 0 || index >= stocks.length) index = 0;
     selectedStockIndex = index;
     stockEl.value = String(index);
@@ -990,8 +1016,6 @@
     rebuildStockSelect(0);
     renderStockList();
     renderHistory();
-    renderLatest(readState());
-    drawChart();
     setStockMessage('Cleared saved data and restored defaults.', false);
     if (!fileSave.active) setSaveStatus('Saved data cleared from this browser.');
   }
@@ -1059,50 +1083,56 @@
     });
     if (lines.length === 0) return { rows: [], skipped: 0 };
 
+    function trimCell(v) { return v.trim(); }
+
     var known = ['tick', 'stock', 'ticker', 'symbol', 'price', 'mode', 'ttmc', 'change in', 'delta'];
-    var first = parseCsvLine(lines[0]).map(function (v) { return v.trim().toLowerCase(); });
+    var first = parseCsvLine(lines[0]).map(function (v) { return trimCell(v).toLowerCase(); });
     var headerHits = 0;
-    first.forEach(function (h) {
-      if (known.indexOf(h) !== -1) headerHits++;
-    });
+    for (var h = 0; h < first.length; h++) {
+      if (known.indexOf(first[h]) !== -1) headerHits++;
+    }
 
     var headerMap = null;
     var start = 0;
     if (headerHits >= 2) {
       headerMap = {};
-      first.forEach(function (h, i) {
-        if (h === 'ticker' || h === 'stock' || h === 'symbol') headerMap.stock = i;
-        else if (h === 'tick' || h === 'tickno' || h === 'tick_no') headerMap.tick = i;
-        else if (h === 'price') headerMap.price = i;
-        else if (h === 'mode') headerMap.mode = i;
-        else if (h === 'ttmc' || h === 'change in') headerMap.ttmc = i;
-        else if (h === 'delta') headerMap.delta = i;
-      });
+      for (var c = 0; c < first.length; c++) {
+        var name = first[c];
+        if (name === 'ticker' || name === 'stock' || name === 'symbol') headerMap.stock = c;
+        else if (name === 'tick' || name === 'tickno' || name === 'tick_no') headerMap.tick = c;
+        else if (name === 'price') headerMap.price = c;
+        else if (name === 'mode') headerMap.mode = c;
+        else if (name === 'ttmc' || name === 'change in') headerMap.ttmc = c;
+        else if (name === 'delta') headerMap.delta = c;
+      }
       start = 1;
+    }
+
+    var colTick = headerMap ? headerMap.tick : 0;
+    var colStock = headerMap ? headerMap.stock : 1;
+    var colPrice = headerMap ? headerMap.price : 2;
+    var colMode = headerMap ? headerMap.mode : 3;
+    var colTtmc = headerMap ? headerMap.ttmc : 4;
+    var colDelta = headerMap ? headerMap.delta : 5;
+    function cell(cells, idx) {
+      return typeof idx === 'number' ? cells[idx] : undefined;
     }
 
     var rows = [];
     var skipped = 0;
     for (var i = start; i < lines.length; i++) {
-      var cells = parseCsvLine(lines[i]).map(function (v) { return v.trim(); });
-      function cell(name, fallbackIndex) {
-        if (headerMap) {
-          var idx = headerMap[name];
-          return typeof idx === 'number' ? cells[idx] : undefined;
-        }
-        return cells[fallbackIndex];
-      }
-      var tick = parseInt(cell('tick', 0), 10);
-      var price = parseFloat(cell('price', 2));
-      var mode = parseMode(cell('mode', 3));
+      var cells = parseCsvLine(lines[i]).map(trimCell);
+      var tick = parseInt(cell(cells, colTick), 10);
+      var price = parseFloat(cell(cells, colPrice));
+      var mode = parseMode(cell(cells, colMode));
       if (!isFinite(tick) || tick < 0 || !isFinite(price) || mode == null) {
         skipped++;
         continue;
       }
-      var ttmc = clampInt(cell('ttmc', 4), 1, 70, 1);
-      var delta = parseFloat(cell('delta', 5));
+      var ttmc = clampInt(cell(cells, colTtmc), 1, 70, 1);
+      var delta = parseFloat(cell(cells, colDelta));
       if (!isFinite(delta)) delta = 0;
-      var ticker = cleanTicker(cell('stock', 1)) || 'UNKNOWN';
+      var ticker = cleanTicker(cell(cells, colStock)) || 'UNKNOWN';
       rows.push({
         tick: tick,
         ticker: ticker,
@@ -1142,6 +1172,7 @@
 
     var importedEntries = [];
     var byKey = {};
+    var keyIndex = {};
     var maxTick = 0;
     parsed.rows.forEach(function (row) {
       var idx = byTicker[row.ticker];
@@ -1160,18 +1191,17 @@
       importedEntries.push(entry);
       if (row.tick > maxTick) maxTick = row.tick;
       if (stock) {
-        if (!byKey[key]) byKey[key] = [];
+        if (!byKey[key]) {
+          byKey[key] = [];
+          keyIndex[key] = idx;
+        }
         byKey[key].push(entry);
       }
     });
 
     var matchedCount = 0;
     Object.keys(byKey).forEach(function (key) {
-      var idx = -1;
-      for (var i = 0; i < stocks.length; i++) {
-        if (stocks[i].key === key) { idx = i; break; }
-      }
-      if (idx < 0) return;
+      var idx = keyIndex[key];
       var list = byKey[key];
       var last = list[list.length - 1];
       var st = stockStates[idx];
@@ -1248,16 +1278,18 @@
     }
   }
 
+  function historyCsv() {
+    var lines = [CSV_HEADER];
+    for (var i = 0; i < history.length; i++) lines.push(compactRow(history[i]));
+    return lines.join('\n') + '\n';
+  }
+
   function downloadCsvSnapshot(note) {
     if (history.length === 0) {
       setSaveStatus('Run some ticks first, then save.');
       return;
     }
-    var lines = [CSV_HEADER];
-    history.forEach(function (entry) {
-      lines.push(compactRow(entry));
-    });
-    var blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' });
+    var blob = new Blob([historyCsv()], { type: 'text/csv' });
     var url = URL.createObjectURL(blob);
     var link = document.createElement('a');
     var name = 'stock-ticks-' + fileStamp() + '.csv';
@@ -1302,11 +1334,7 @@
       suggestedName: suggested,
       types: [{ description: 'CSV file', accept: { 'text/csv': ['.csv'] } }]
     }).then(function (handle) {
-      var lines = [CSV_HEADER];
-      history.forEach(function (entry) {
-        lines.push(compactRow(entry));
-      });
-      var payload = lines.join('\n') + '\n';
+      var payload = historyCsv();
       return handle.createWritable().then(function (writable) {
         return writable.write(payload).then(function () {
           return writable.close();
@@ -1381,11 +1409,11 @@
     });
   }
 
-  document.getElementById('run1').addEventListener('click', function () { runTicks(1); });
-  document.getElementById('run10').addEventListener('click', function () { runTicks(10); });
-  document.getElementById('run60').addEventListener('click', function () { runTicks(60); });
+  runButtons[0].addEventListener('click', function () { runTicks(1); });
+  runButtons[1].addEventListener('click', function () { runTicks(10); });
+  runButtons[2].addEventListener('click', function () { runTicks(60); });
 
-  document.getElementById('reset').addEventListener('click', function () {
+  resetBtn.addEventListener('click', function () {
     bankEl.value = '1';
     auraEl.value = '0';
     if (selectedStockIndex >= 0 && selectedStockIndex < stockStates.length) {
@@ -1397,7 +1425,7 @@
     saveSession();
   });
 
-  document.getElementById('clear').addEventListener('click', function () {
+  clearBtn.addEventListener('click', function () {
     history = [];
     tickNumber = 0;
     stockStates.forEach(function (st) { st.series = []; });
@@ -1406,7 +1434,7 @@
     saveSession();
   });
 
-  document.getElementById('saveTicks').addEventListener('click', startFileSave);
+  saveBtn.addEventListener('click', startFileSave);
   importBtn.addEventListener('click', function () {
     importFileEl.value = '';
     importFileEl.click();
@@ -1429,10 +1457,10 @@
       saveSession();
     });
   });
-  document.getElementById('addStock').addEventListener('click', addStock);
-  document.getElementById('clearStocks').addEventListener('click', clearStocks);
-  document.getElementById('restoreStocks').addEventListener('click', restoreStocks);
-  document.getElementById('resetSaved').addEventListener('click', resetSavedData);
+  addStockBtn.addEventListener('click', addStock);
+  clearStocksBtn.addEventListener('click', clearStocks);
+  restoreStocksBtn.addEventListener('click', restoreStocks);
+  resetSavedBtn.addEventListener('click', resetSavedData);
 
   [newNameEl, newTickerEl].forEach(function (el) {
     el.addEventListener('keydown', function (ev) {
@@ -1468,7 +1496,6 @@
   renderHistory();
   rebuildStockSelect(stocks.length ? savedSession.selectedIndex : -1);
   renderStockList();
-  drawChart();
 })();
 </script>
 </body>
