@@ -7,8 +7,9 @@ id = tonumber(io.read())
 io.write("Enter mode name: ")
 modename = io.read()
 
-io.write("Enter time till mode change: ")
+io.write("Enter time till mode change (1-70): ")
 ttmc = tonumber(io.read())
+ttmc = math.max(1, math.min(70, ttmc or 1))
 
 io.write("Enter delta: ")
 delta = tonumber(io.read())
@@ -136,7 +137,7 @@ end
 function modechanger()
   ttmc = ttmc - 1
   if ttmc <= 0 then
-    ttmc = math.floor(10 + math.random() * (690 - 200 * dragonboost))
+    ttmc = math.random(1, 70)
     if math.random() < dragonboost and math.random() < 0.5 then
       modeid = 5
     elseif math.random() < 0.7 and (modeid == 3 or modeid == 4) then

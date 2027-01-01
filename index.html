@@ -200,7 +200,7 @@
       <div class="grid-2">
         <div class="field">
           <label for="ttmc">Ticks until mode change</label>
-          <input id="ttmc" type="number" step="1" value="100" inputmode="numeric">
+          <input id="ttmc" type="number" step="1" min="1" max="70" value="70" inputmode="numeric">
         </div>
         <div class="field">
           <label for="delta">Delta</label>
@@ -368,7 +368,7 @@
 
     dur--;
     if (dur <= 0) {
-      dur = Math.floor(10 + Math.random() * (690 - 200 * dragonBoost));
+      dur = Math.floor(1 + Math.random() * 70);
       if (Math.random() < dragonBoost && Math.random() < 0.5) mode = 5;
       else if (Math.random() < 0.7 && (mode === 3 || mode === 4)) mode = 5;
       else mode = choose(MODE_CHOICES);
@@ -393,7 +393,7 @@
       stock: stock,
       price: parseFloat(priceEl.value),
       mode: parseInt(modeEl.value, 10) || 0,
-      ttmc: parseInt(ttmcEl.value, 10) || 0,
+      ttmc: Math.min(70, Math.max(1, parseInt(ttmcEl.value, 10) || 1)),
       delta: parseFloat(deltaEl.value) || 0,
       bankLevel: Math.max(1, parseInt(bankEl.value, 10) || 1),
       dragonBoost: Math.max(0, parseFloat(auraEl.value) || 0)
@@ -547,7 +547,7 @@
     stockEl.value = '0';
     priceEl.value = '10';
     modeEl.value = '0';
-    ttmcEl.value = '100';
+    ttmcEl.value = '70';
     deltaEl.value = '0';
     bankEl.value = '1';
     auraEl.value = '0';

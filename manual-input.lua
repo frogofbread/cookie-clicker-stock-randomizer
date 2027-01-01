@@ -5,7 +5,7 @@ id = 0
 modename = "stable"
 -- the current mode of stock, PLEASE DO ALL LOWERCASE OR ELSE IT WILL BREAK
 ttmc = 0
--- the time until the mode will change
+-- the time until the mode will change (1-70)
 delta = 0.0
 -- the background value that increases OR decreases price over time
 banklevel = 1
@@ -14,6 +14,8 @@ dragonboost = 0.0
 -- the Supreme Intellect dragon aura multiplier (0 if you don't have it)
 
 -- actual code below do not touch
+
+ttmc = math.max(1, math.min(70, ttmc))
 
 local function random_float(min, max)
   return min + math.random() * (max - min)
@@ -130,7 +132,7 @@ end
 function modechanger()
   ttmc = ttmc - 1
   if ttmc <= 0 then
-    ttmc = math.floor(10 + math.random() * (690 - 200 * dragonboost))
+    ttmc = math.random(1, 70)
     if math.random() < dragonboost and math.random() < 0.5 then
       modeid = 5
     elseif math.random() < 0.7 and (modeid == 3 or modeid == 4) then
