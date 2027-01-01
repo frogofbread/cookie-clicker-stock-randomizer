@@ -160,7 +160,19 @@
   th { position: sticky; top: 0; background: #1c1511; color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px; z-index: 1; }
   th:first-child, td:first-child { text-align: left; }
   tbody tr:last-child td { border-bottom: none; }
+  .save-bar { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+  .save-bar .save-btn { width: 100%; min-height: 38px; font-size: 13px; }
   .empty { padding: 16px; color: var(--muted); font-size: 13px; text-align: center; }
+  .stock-list { max-height: 240px; overflow: auto; border-radius: 9px; border: 1px solid var(--line); background: #17110d; }
+  .stock-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px; border-bottom: 1px solid #33261d; font-size: 13px; }
+  .stock-row:last-child { border-bottom: none; }
+  .stock-row .pos { display: inline-block; min-width: 24px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stock-row .ticker { color: var(--muted); }
+  .stock-remove { flex: none; min-height: 26px; padding: 2px 8px; font-size: 12px; border-radius: 7px; }
+  .stock-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .stock-actions button { flex: 1 1 110px; }
+  .hint.err { color: var(--red); opacity: 1; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
   footer { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: center; opacity: 0.85; }
 </style>
     <link rel="icon" type="image/png" href="favicon.png">
@@ -174,6 +186,7 @@
   </header>
 
   <div class="layout">
+    <div>
     <section class="card" aria-label="Stock state">
       <h2>Current state</h2>
       <div class="field">
@@ -228,6 +241,32 @@
       </div>
     </section>
 
+      <section class="card" style="margin-top: 16px;" aria-label="Stock list">
+        <div class="history-head">
+          <h2>Stock list</h2>
+          <span class="hint" id="stockCount">0 stocks</span>
+        </div>
+        <div class="stock-list" id="stockList"></div>
+        <div class="grid-2" style="margin-top: 10px;">
+          <div class="field" style="margin-bottom: 0;">
+            <label for="newStockName">Stock name</label>
+            <input id="newStockName" type="text" maxlength="40" placeholder="Widgets" autocomplete="off">
+          </div>
+          <div class="field" style="margin-bottom: 0;">
+            <label for="newStockTicker">Ticker</label>
+            <input id="newStockTicker" type="text" maxlength="8" placeholder="WDG" autocomplete="off" autocapitalize="characters">
+          </div>
+        </div>
+        <div class="stock-actions">
+          <button id="addStock" type="button">Add stock</button>
+          <button id="clearStocks" type="button">Clear list</button>
+          <button id="restoreStocks" type="button">Restore defaults</button>
+        </div>
+        <p class="hint" style="margin: 8px 0 0;">List position sets the base price ($10 + $10 × position). Your list is saved in this browser.</p>
+        <p class="hint err" id="stockMsg" style="margin: 6px 0 0; display: none;"></p>
+      </section>
+    </div>
+
     <div>
       <section class="card" aria-label="Latest tick result">
         <h2>Latest result</h2>
@@ -256,6 +295,10 @@
           <h2>History</h2>
           <span class="hint" id="historyCount">0 ticks</span>
         </div>
+        <div class="save-bar">
+          <button id="saveTicks" class="save-btn" type="button">Save ticks to disk</button>
+          <span class="hint" id="saveStatus"></span>
+        </div>
         <div class="table-scroll">
           <table>
             <thead>
@@ -277,7 +320,7 @@
 (function () {
   'use strict';
 
-  var STOCKS = [
+  var DEFAULT_STOCKS = [
     ['Cereals', 'CRL'], ['Chocolate', 'CHC'], ['Butter', 'BTR'], ['Sugar', 'SUG'],
     ['Nuts', 'NUT'], ['Salt', 'SLT'], ['Vanilla', 'VNL'], ['Eggs', 'EGG'],
     ['Cinnamon', 'CNM'], ['Cream', 'CRM'], ['Jam', 'JAM'], ['White chocolate', 'WCH'],
@@ -286,6 +329,10 @@
   ];
   var MODES = ['Stable', 'Slow rise', 'Slow fall', 'Fast rise', 'Fast fall', 'Chaotic'];
   var MODE_CHOICES = [0, 1, 1, 2, 2, 3, 4, 5];
+  var STORAGE_KEY = 'stockRandomizer.stocks.v1';
+  var HISTORY_LIMIT = 200;
+  var SERIES_LIMIT = 60;
+  var CSV_HEADER = 'tick,stock,price,mode,ttmc,delta';
 
   var stockEl = document.getElementById('stock');
   var priceEl = document.getElementById('price');
@@ -300,15 +347,20 @@
   var outDelta = document.getElementById('outDelta');
   var historyBody = document.getElementById('historyBody');
   var historyCount = document.getElementById('historyCount');
+  var stockListEl = document.getElementById('stockList');
+  var stockCountEl = document.getElementById('stockCount');
+  var stockMsgEl = document.getElementById('stockMsg');
+  var newNameEl = document.getElementById('newStockName');
+  var newTickerEl = document.getElementById('newStockTicker');
+  var saveBtn = document.getElementById('saveTicks');
+  var saveStatusEl = document.getElementById('saveStatus');
+  var runButtons = [
+    document.getElementById('run1'),
+    document.getElementById('run10'),
+    document.getElementById('run60')
+  ];
   var canvas = document.getElementById('chart');
   var ctx = canvas.getContext('2d');
-
-  STOCKS.forEach(function (s, i) {
-    var opt = document.createElement('option');
-    opt.value = String(i);
-    opt.textContent = (i + 1) + '. ' + s[0] + ' (' + s[1] + ')';
-    stockEl.appendChild(opt);
-  });
 
   function choose(arr) {
     return arr[Math.floor(Math.random() * arr.length)];
@@ -380,31 +432,127 @@
     return state;
   }
 
+  var stockKeySeq = 0;
+
+  function makeStockKey() {
+    stockKeySeq++;
+    return 'c' + Date.now().toString(36) + stockKeySeq.toString(36) + Math.random().toString(36).slice(2, 5);
+  }
+
+  function cleanName(v) {
+    return String(v == null ? '' : v).trim().replace(/\s+/g, ' ').slice(0, 40);
+  }
+
+  function cleanTicker(v) {
+    return String(v == null ? '' : v).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  }
+
+  function defaultStocks() {
+    return DEFAULT_STOCKS.map(function (s, i) {
+      return { key: 'd' + i, name: s[0], ticker: s[1] };
+    });
+  }
+
+  function makeDefaultState(index, bankLevel) {
+    var bank = Math.max(1, bankLevel || 1);
+    return {
+      price: 10 + 10 * index + (bank - 1),
+      mode: 0,
+      ttmc: 70,
+      delta: 0,
+      series: []
+    };
+  }
+
+  function loadStocks() {
+    try {
+      var raw = window.localStorage.getItem(STORAGE_KEY);
+      if (raw !== null) {
+        var parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          var list = [];
+          parsed.forEach(function (item) {
+            if (!item || typeof item !== 'object') return;
+            var name = cleanName(item.name);
+            var ticker = cleanTicker(item.ticker);
+            if (!name || !ticker) return;
+            var key = typeof item.key === 'string' && item.key ? item.key : makeStockKey();
+            list.push({ key: key, name: name, ticker: ticker });
+          });
+          return list;
+        }
+      }
+    } catch (e) {}
+    return defaultStocks();
+  }
+
+  var stocks = loadStocks();
+  var stockStates = stocks.map(function (_, i) { return makeDefaultState(i, 1); });
+  var selectedStockIndex = -1;
   var history = [];
-  var priceSeries = [];
   var tickNumber = 0;
-  var chartStock = 0;
+
+  function currentBankLevel() {
+    return Math.max(1, parseInt(bankEl.value, 10) || 1);
+  }
+
+  function saveStocks() {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stocks));
+    } catch (e) {}
+  }
+
+  function clampInt(value, min, max, fallback) {
+    var n = parseInt(value, 10);
+    if (!isFinite(n)) n = fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function readInputs() {
+    return {
+      price: parseFloat(priceEl.value),
+      mode: clampInt(modeEl.value, 0, MODES.length - 1, 0),
+      ttmc: clampInt(ttmcEl.value, 1, 70, 1),
+      delta: parseFloat(deltaEl.value) || 0
+    };
+  }
 
   function readState() {
-    var stock = parseInt(stockEl.value, 10) || 0;
-    if (stock < 0 || stock >= STOCKS.length) stock = 0;
+    if (stocks.length === 0) return null;
+    var stock = clampInt(stockEl.value, 0, stocks.length - 1, 0);
+    var inputs = readInputs();
     return {
       stock: stock,
-      price: parseFloat(priceEl.value),
-      mode: parseInt(modeEl.value, 10) || 0,
-      ttmc: Math.min(70, Math.max(1, parseInt(ttmcEl.value, 10) || 1)),
-      delta: parseFloat(deltaEl.value) || 0,
-      bankLevel: Math.max(1, parseInt(bankEl.value, 10) || 1),
+      price: inputs.price,
+      mode: inputs.mode,
+      ttmc: inputs.ttmc,
+      delta: inputs.delta,
+      bankLevel: currentBankLevel(),
       dragonBoost: Math.max(0, parseFloat(auraEl.value) || 0)
     };
   }
 
-  function writeState(state) {
-    stockEl.value = String(state.stock);
+  function writeInputs(state) {
     priceEl.value = String(Number(state.price.toFixed(6)));
     modeEl.value = String(state.mode);
     ttmcEl.value = String(state.ttmc);
     deltaEl.value = String(Number(state.delta.toFixed(6)));
+  }
+
+  function stashSelectedInputs() {
+    if (selectedStockIndex < 0 || selectedStockIndex >= stockStates.length) return;
+    var inputs = readInputs();
+    if (!isFinite(inputs.price)) return;
+    var st = stockStates[selectedStockIndex];
+    st.price = inputs.price;
+    st.mode = inputs.mode;
+    st.ttmc = inputs.ttmc;
+    st.delta = inputs.delta;
+  }
+
+  function currentSeries() {
+    if (selectedStockIndex < 0 || selectedStockIndex >= stockStates.length) return [];
+    return stockStates[selectedStockIndex].series;
   }
 
   function priceClass(v) {
@@ -414,6 +562,15 @@
   }
 
   function renderLatest(state) {
+    if (!state || !isFinite(state.price)) {
+      outPrice.textContent = '—';
+      outMode.textContent = '—';
+      outMode.className = 'pill';
+      outTtmc.textContent = '—';
+      outDelta.textContent = '—';
+      outDelta.className = 'v';
+      return;
+    }
     outPrice.textContent = '$' + state.price.toFixed(2);
     outMode.textContent = MODES[state.mode];
     outMode.className = 'pill m' + state.mode;
@@ -422,20 +579,20 @@
     outDelta.className = 'v ' + priceClass(state.delta);
   }
 
-  function addHistoryRow(state, tickNo) {
+  function addHistoryRow(entry) {
     var tr = document.createElement('tr');
     var cells = [
-      String(tickNo),
-      STOCKS[state.stock][0],
-      '$' + state.price.toFixed(2),
-      MODES[state.mode],
-      String(state.ttmc),
-      (state.delta >= 0 ? '+' : '') + state.delta.toFixed(4)
+      String(entry.tick),
+      entry.name,
+      '$' + entry.price.toFixed(2),
+      MODES[entry.mode],
+      String(entry.ttmc),
+      (entry.delta >= 0 ? '+' : '') + entry.delta.toFixed(4)
     ];
     cells.forEach(function (text, i) {
       var td = document.createElement('td');
       td.textContent = text;
-      if (i === 5) td.className = priceClass(state.delta);
+      if (i === 5) td.className = priceClass(entry.delta);
       tr.appendChild(td);
     });
     historyBody.appendChild(tr);
@@ -447,7 +604,7 @@
     } else {
       historyBody.innerHTML = '';
       history.forEach(function (entry) {
-        addHistoryRow(entry.state, entry.tick);
+        addHistoryRow(entry);
       });
     }
     historyCount.textContent = history.length + (history.length === 1 ? ' tick' : ' ticks');
@@ -460,7 +617,8 @@
     ctx.fillStyle = '#140f0c';
     ctx.fillRect(0, 0, w, h);
 
-    if (priceSeries.length < 2) {
+    var series = currentSeries();
+    if (series.length < 2) {
       ctx.fillStyle = '#b7a595';
       ctx.font = '12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
       ctx.textAlign = 'center';
@@ -468,8 +626,8 @@
       return;
     }
 
-    var min = Math.min.apply(null, priceSeries);
-    var max = Math.max.apply(null, priceSeries);
+    var min = Math.min.apply(null, series);
+    var max = Math.max.apply(null, series);
     if (max - min < 0.5) { max += 0.25; min -= 0.25; }
     var pad = 10;
     var plotW = w - pad * 2;
@@ -489,15 +647,15 @@
     ctx.lineWidth = 2;
     ctx.lineJoin = 'round';
     ctx.beginPath();
-    priceSeries.forEach(function (p, i) {
-      var x = pad + (plotW * i) / (priceSeries.length - 1);
+    series.forEach(function (p, i) {
+      var x = pad + (plotW * i) / (series.length - 1);
       var y = pad + plotH - ((p - min) / (max - min)) * plotH;
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
 
-    var last = priceSeries[priceSeries.length - 1];
+    var last = series[series.length - 1];
     var lx = w - pad;
     var ly = pad + plotH - ((last - min) / (max - min)) * plotH;
     ctx.fillStyle = '#f6d58b';
@@ -507,35 +665,398 @@
   }
 
   function runTicks(count) {
+    if (stocks.length === 0 || selectedStockIndex < 0) return;
     var state = readState();
-    if (!isFinite(state.price)) {
+    if (!state || !isFinite(state.price)) {
       priceEl.focus();
       return;
     }
-    if (state.stock !== chartStock) {
-      chartStock = state.stock;
-      priceSeries = [];
-    }
+    var stock = stocks[state.stock];
+    var st = stockStates[state.stock];
+    if (!stock || !st) return;
 
+    var series = st.series;
+    var newLines = [];
     for (var i = 0; i < count; i++) {
       tick(state);
       tickNumber++;
-      priceSeries.push(state.price);
-      if (priceSeries.length > 60) priceSeries.shift();
-      history.push({ tick: tickNumber, state: { stock: state.stock, price: state.price, mode: state.mode, ttmc: state.ttmc, delta: state.delta } });
+      series.push(state.price);
+      if (series.length > SERIES_LIMIT) series.shift();
+      var entry = {
+        tick: tickNumber,
+        key: stock.key,
+        name: stock.name,
+        ticker: stock.ticker,
+        price: state.price,
+        mode: state.mode,
+        ttmc: state.ttmc,
+        delta: state.delta
+      };
+      history.push(entry);
+      newLines.push(compactRow(entry));
     }
 
-    if (history.length > 200) {
-      history = history.slice(history.length - 200);
-      tickNumber = history[history.length - 1].tick;
+    st.price = state.price;
+    st.mode = state.mode;
+    st.ttmc = state.ttmc;
+    st.delta = state.delta;
+    st.series = series;
+
+    if (history.length > HISTORY_LIMIT) {
+      history = history.slice(history.length - HISTORY_LIMIT);
     }
 
-    writeState(state);
+    writeInputs(state);
     renderLatest(state);
     renderHistory();
     drawChart();
+    if (fileSave.active) queueSaveLines(newLines);
     var scroll = document.querySelector('.table-scroll');
-    scroll.scrollTop = scroll.scrollHeight;
+    if (scroll) scroll.scrollTop = scroll.scrollHeight;
+  }
+
+  function updateRunButtons() {
+    var disabled = stocks.length === 0;
+    runButtons.forEach(function (btn) {
+      if (btn) btn.disabled = disabled;
+    });
+  }
+
+  function setStockMessage(text, isError) {
+    if (!text) {
+      stockMsgEl.textContent = '';
+      stockMsgEl.className = 'hint err';
+      stockMsgEl.style.display = 'none';
+      return;
+    }
+    stockMsgEl.textContent = text;
+    stockMsgEl.className = 'hint' + (isError ? ' err' : '');
+    stockMsgEl.style.display = '';
+  }
+
+  function renderStockList() {
+    stockListEl.innerHTML = '';
+    if (stocks.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = 'No stocks. Add one below or restore the defaults.';
+      stockListEl.appendChild(empty);
+    } else {
+      stocks.forEach(function (s, i) {
+        var row = document.createElement('div');
+        row.className = 'stock-row';
+
+        var label = document.createElement('span');
+        var pos = document.createElement('span');
+        pos.className = 'pos';
+        pos.textContent = (i + 1) + '.';
+        var name = document.createElement('span');
+        name.textContent = s.name;
+        var ticker = document.createElement('span');
+        ticker.className = 'ticker';
+        ticker.textContent = ' (' + s.ticker + ')';
+        label.appendChild(pos);
+        label.appendChild(name);
+        label.appendChild(ticker);
+
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'small-btn stock-remove';
+        remove.textContent = 'Remove';
+        remove.setAttribute('data-index', String(i));
+        remove.setAttribute('aria-label', 'Remove ' + s.name);
+
+        row.appendChild(label);
+        row.appendChild(remove);
+        stockListEl.appendChild(row);
+      });
+    }
+    stockCountEl.textContent = stocks.length + (stocks.length === 1 ? ' stock' : ' stocks');
+  }
+
+  function loadSelectedStock() {
+    if (selectedStockIndex < 0 || selectedStockIndex >= stockStates.length) {
+      renderLatest(null);
+      drawChart();
+      return;
+    }
+    writeInputs(stockStates[selectedStockIndex]);
+    renderLatest(readState());
+    drawChart();
+  }
+
+  function rebuildStockSelect(index) {
+    stockEl.innerHTML = '';
+    if (stocks.length === 0) {
+      var none = document.createElement('option');
+      none.value = '';
+      none.textContent = 'No stocks';
+      stockEl.appendChild(none);
+      selectedStockIndex = -1;
+      updateRunButtons();
+      loadSelectedStock();
+      return;
+    }
+    stocks.forEach(function (s, i) {
+      var opt = document.createElement('option');
+      opt.value = String(i);
+      opt.textContent = (i + 1) + '. ' + s.name + ' (' + s.ticker + ')';
+      stockEl.appendChild(opt);
+    });
+    if (index == null || index < 0 || index >= stocks.length) index = 0;
+    selectedStockIndex = index;
+    stockEl.value = String(index);
+    updateRunButtons();
+    loadSelectedStock();
+  }
+
+  function addStock() {
+    var name = cleanName(newNameEl.value);
+    var ticker = cleanTicker(newTickerEl.value);
+    if (!name) {
+      setStockMessage('Enter a stock name.', true);
+      newNameEl.focus();
+      return;
+    }
+    if (!ticker) {
+      setStockMessage('Enter a ticker using letters and numbers (up to 8).', true);
+      newTickerEl.focus();
+      return;
+    }
+    stashSelectedInputs();
+    stocks.push({ key: makeStockKey(), name: name, ticker: ticker });
+    stockStates.push(makeDefaultState(stocks.length - 1, currentBankLevel()));
+    saveStocks();
+    newNameEl.value = '';
+    newTickerEl.value = '';
+    rebuildStockSelect(stocks.length - 1);
+    renderStockList();
+    setStockMessage('Added ' + name + ' (' + ticker + ').', false);
+  }
+
+  function removeStock(index) {
+    if (!isFinite(index) || index < 0 || index >= stocks.length) return;
+    stashSelectedInputs();
+    var removed = stocks[index];
+    stocks.splice(index, 1);
+    stockStates.splice(index, 1);
+    var next = selectedStockIndex;
+    if (stocks.length === 0) next = -1;
+    else if (index < selectedStockIndex) next = selectedStockIndex - 1;
+    else if (index === selectedStockIndex) next = Math.min(index, stocks.length - 1);
+    saveStocks();
+    rebuildStockSelect(next);
+    renderStockList();
+    setStockMessage('Removed ' + removed.name + '.', false);
+  }
+
+  function clearStocks() {
+    if (stocks.length === 0) return;
+    stocks = [];
+    stockStates = [];
+    saveStocks();
+    rebuildStockSelect(-1);
+    renderStockList();
+    setStockMessage('Stock list cleared.', false);
+  }
+
+  function restoreStocks() {
+    stocks = defaultStocks();
+    var bank = currentBankLevel();
+    stockStates = stocks.map(function (_, i) { return makeDefaultState(i, bank); });
+    saveStocks();
+    rebuildStockSelect(0);
+    renderStockList();
+    setStockMessage('Restored the default stocks.', false);
+  }
+
+  function trimNum(value, digits) {
+    if (!isFinite(value)) return '0';
+    var text = Number(value).toFixed(digits);
+    if (text.indexOf('.') !== -1) text = text.replace(/0+$/, '').replace(/\.$/, '');
+    if (text === '-0') text = '0';
+    return text;
+  }
+
+  function compactRow(entry) {
+    return entry.tick + ',' + entry.ticker + ',' + trimNum(entry.price, 2) + ',' +
+      entry.mode + ',' + entry.ttmc + ',' + trimNum(entry.delta, 3);
+  }
+
+  function fileStamp() {
+    var d = new Date();
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' +
+      pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+  }
+
+  var textEncoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+  function byteLength(text) {
+    return textEncoder ? textEncoder.encode(text).length : text.length;
+  }
+
+  var fileSave = {
+    supported: typeof window.showSaveFilePicker === 'function',
+    active: false,
+    stopRequested: false,
+    handle: null,
+    filename: '',
+    offset: 0,
+    written: 0,
+    pending: [],
+    writing: false
+  };
+
+  function setSaveStatus(text) {
+    saveStatusEl.textContent = text;
+  }
+
+  function renderSaveUi() {
+    if (!fileSave.supported) {
+      saveBtn.textContent = 'Download ticks (CSV)';
+      return;
+    }
+    if (fileSave.active) {
+      saveBtn.textContent = fileSave.stopRequested ? 'Stopping…' : 'Stop saving';
+      var queued = fileSave.pending.length;
+      setSaveStatus('Saving to ' + fileSave.filename + ' — ' + fileSave.written + ' ticks written' +
+        (queued ? ' (' + queued + ' queued)' : '') + '.');
+    } else {
+      saveBtn.textContent = 'Save ticks to disk';
+    }
+  }
+
+  function downloadCsvSnapshot(note) {
+    if (history.length === 0) {
+      setSaveStatus('Run some ticks first, then save.');
+      return;
+    }
+    var lines = [CSV_HEADER];
+    history.forEach(function (entry) {
+      lines.push(compactRow(entry));
+    });
+    var blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv' });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    var name = 'stock-ticks-' + fileStamp() + '.csv';
+    link.href = url;
+    link.download = name;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    setSaveStatus((note ? note + ' ' : '') + 'Saved ' + history.length + ' ticks as ' + name + '.');
+  }
+
+  function finishStop() {
+    var name = fileSave.filename;
+    var written = fileSave.written;
+    fileSave.active = false;
+    fileSave.stopRequested = false;
+    fileSave.handle = null;
+    renderSaveUi();
+    setSaveStatus('Saved ' + written + ' ticks to ' + name + '.');
+  }
+
+  function stopFileSave() {
+    if (!fileSave.active) return;
+    fileSave.stopRequested = true;
+    renderSaveUi();
+    flushSave();
+  }
+
+  function startFileSave() {
+    if (!fileSave.supported) {
+      downloadCsvSnapshot();
+      return;
+    }
+    if (fileSave.active) {
+      stopFileSave();
+      return;
+    }
+    var suggested = 'stock-ticks-' + fileStamp() + '.csv';
+    window.showSaveFilePicker({
+      suggestedName: suggested,
+      types: [{ description: 'CSV file', accept: { 'text/csv': ['.csv'] } }]
+    }).then(function (handle) {
+      var lines = [CSV_HEADER];
+      history.forEach(function (entry) {
+        lines.push(compactRow(entry));
+      });
+      var payload = lines.join('\n') + '\n';
+      return handle.createWritable().then(function (writable) {
+        return writable.write(payload).then(function () {
+          return writable.close();
+        });
+      }).then(function () {
+        fileSave.handle = handle;
+        fileSave.filename = handle.name || suggested;
+        fileSave.offset = byteLength(payload);
+        fileSave.written = history.length;
+        fileSave.pending = [];
+        fileSave.writing = false;
+        fileSave.stopRequested = false;
+        fileSave.active = true;
+        renderSaveUi();
+      });
+    }).catch(function (err) {
+      if (err && err.name === 'AbortError') return;
+      fileSave.active = false;
+      fileSave.stopRequested = false;
+      fileSave.writing = false;
+      fileSave.pending = [];
+      fileSave.handle = null;
+      renderSaveUi();
+      downloadCsvSnapshot('File picker unavailable — downloaded CSV instead.');
+    });
+  }
+
+  function queueSaveLines(lines) {
+    if (!fileSave.active || lines.length === 0) return;
+    for (var i = 0; i < lines.length; i++) fileSave.pending.push(lines[i]);
+    renderSaveUi();
+    flushSave();
+  }
+
+  function flushSave() {
+    if (!fileSave.active || fileSave.writing || fileSave.pending.length === 0) {
+      if (fileSave.active && fileSave.stopRequested && !fileSave.writing && fileSave.pending.length === 0) {
+        finishStop();
+      }
+      return;
+    }
+    fileSave.writing = true;
+    var batch = fileSave.pending;
+    fileSave.pending = [];
+    var payload = batch.join('\n') + '\n';
+    var bytes = byteLength(payload);
+    var startOffset = fileSave.offset;
+    var writable;
+    fileSave.handle.createWritable({ keepExistingData: true }).then(function (w) {
+      writable = w;
+      if (typeof w.seek === 'function') return w.seek(startOffset);
+      return w.write({ type: 'seek', position: startOffset });
+    }).then(function () {
+      return writable.write(payload);
+    }).then(function () {
+      return writable.close();
+    }).then(function () {
+      fileSave.offset = startOffset + bytes;
+      fileSave.written += batch.length;
+      fileSave.writing = false;
+      renderSaveUi();
+      if (fileSave.stopRequested && fileSave.pending.length === 0) finishStop();
+      else flushSave();
+    }).catch(function (err) {
+      fileSave.writing = false;
+      fileSave.active = false;
+      fileSave.stopRequested = false;
+      fileSave.pending = [];
+      fileSave.handle = null;
+      renderSaveUi();
+      setSaveStatus('Saving stopped: ' + (err && err.message ? err.message : 'write failed') + '.');
+    });
   }
 
   document.getElementById('run1').addEventListener('click', function () { runTicks(1); });
@@ -543,36 +1064,62 @@
   document.getElementById('run60').addEventListener('click', function () { runTicks(60); });
 
   document.getElementById('reset').addEventListener('click', function () {
-    stockEl.value = '0';
-    priceEl.value = '10';
-    modeEl.value = '0';
-    ttmcEl.value = '70';
-    deltaEl.value = '0';
     bankEl.value = '1';
     auraEl.value = '0';
-    chartStock = 0;
-    priceSeries = [];
-    drawChart();
+    if (selectedStockIndex >= 0 && selectedStockIndex < stockStates.length) {
+      stockStates[selectedStockIndex] = makeDefaultState(selectedStockIndex, 1);
+      writeInputs(stockStates[selectedStockIndex]);
+    }
     renderLatest(readState());
+    drawChart();
   });
 
   document.getElementById('clear').addEventListener('click', function () {
     history = [];
     tickNumber = 0;
-    priceSeries = [];
+    stockStates.forEach(function (st) { st.series = []; });
     renderHistory();
     drawChart();
   });
 
-  stockEl.addEventListener('change', function () {
-    chartStock = parseInt(stockEl.value, 10) || 0;
-    priceSeries = [];
-    priceSeries.push(parseFloat(priceEl.value) || 0);
-    drawChart();
+  document.getElementById('saveTicks').addEventListener('click', startFileSave);
+  document.getElementById('addStock').addEventListener('click', addStock);
+  document.getElementById('clearStocks').addEventListener('click', clearStocks);
+  document.getElementById('restoreStocks').addEventListener('click', restoreStocks);
+
+  [newNameEl, newTickerEl].forEach(function (el) {
+    el.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        addStock();
+      }
+    });
   });
 
-  renderLatest(readState());
+  stockListEl.addEventListener('click', function (ev) {
+    var btn = ev.target && ev.target.closest ? ev.target.closest('.stock-remove') : null;
+    if (!btn) return;
+    removeStock(parseInt(btn.getAttribute('data-index'), 10));
+  });
+
+  stockEl.addEventListener('change', function () {
+    if (stocks.length === 0) return;
+    stashSelectedInputs();
+    var next = parseInt(stockEl.value, 10);
+    if (!isFinite(next) || next < 0 || next >= stocks.length) next = 0;
+    selectedStockIndex = next;
+    loadSelectedStock();
+  });
+
+  if (fileSave.supported) {
+    setSaveStatus('Compact CSV (price 2 dp, delta 3 dp); only new ticks are appended to the file you choose.');
+  } else {
+    setSaveStatus('Compact CSV (price 2 dp, delta 3 dp) of the current history.');
+  }
+  renderSaveUi();
   renderHistory();
+  rebuildStockSelect(stocks.length ? 0 : -1);
+  renderStockList();
   drawChart();
 })();
 </script>
