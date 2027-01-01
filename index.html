@@ -260,6 +260,7 @@
           <button id="addStock" type="button">Add stock</button>
           <button id="clearStocks" type="button">Clear list</button>
           <button id="restoreStocks" type="button">Restore defaults</button>
+          <button id="resetSaved" type="button">Reset saved data</button>
         </div>
         <p class="hint" style="margin: 8px 0 0;">List position sets the base price ($10 + $10 × position). Your list is saved in this browser.</p>
         <p class="hint err" id="stockMsg" style="margin: 6px 0 0; display: none;"></p>
@@ -975,6 +976,26 @@
     setStockMessage('Restored the default stocks.', false);
   }
 
+  function resetSavedData() {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+      window.localStorage.removeItem(SESSION_KEY);
+    } catch (e) {}
+    stocks = defaultStocks();
+    bankEl.value = '1';
+    auraEl.value = '0';
+    stockStates = stocks.map(function (_, i) { return makeDefaultState(i, 1); });
+    history = [];
+    tickNumber = 0;
+    rebuildStockSelect(0);
+    renderStockList();
+    renderHistory();
+    renderLatest(readState());
+    drawChart();
+    setStockMessage('Cleared saved data and restored defaults.', false);
+    if (!fileSave.active) setSaveStatus('Saved data cleared from this browser.');
+  }
+
   function trimNum(value, digits) {
     if (!isFinite(value)) return '0';
     var text = Number(value).toFixed(digits);
@@ -1411,6 +1432,7 @@
   document.getElementById('addStock').addEventListener('click', addStock);
   document.getElementById('clearStocks').addEventListener('click', clearStocks);
   document.getElementById('restoreStocks').addEventListener('click', restoreStocks);
+  document.getElementById('resetSaved').addEventListener('click', resetSavedData);
 
   [newNameEl, newTickerEl].forEach(function (el) {
     el.addEventListener('keydown', function (ev) {
