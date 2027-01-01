@@ -13,13 +13,23 @@ ttmc = tonumber(io.read())
 io.write("Enter delta: ")
 delta = tonumber(io.read())
 
--- actual code below do not touch
+io.write("Enter bank level (Enter for 1): ")
+banklevel = tonumber(io.read()) or 1
 
-delta = delta*0.97
+io.write("Enter Supreme Intellect dragon boost (Enter for 0): ")
+dragonboost = tonumber(io.read()) or 0
+
+-- actual code below do not touch
 
 local function random_float(min, max)
   return min + math.random() * (max - min)
 end
+
+local function choose(arr)
+  return arr[math.random(#arr)]
+end
+
+local modenames = {"stable", "slow rise", "slow fall", "fast rise", "fast fall", "chaotic"}
 
 function modeidcreator()
   if modename == "stable" then
@@ -38,141 +48,108 @@ function modeidcreator()
 end
 
 function changevalue()
-  rv = 10*(id+1)+1-1
-  priceadd = (rv - price)*0.01
-  priceadd = priceadd + (3*random_float(-1, 1)^11)
-  delta = delta + random_float(-0.05, 0.05)
+  local resting = 10 + 10 * id + (banklevel - 1)
 
-  chance = math.random(1,100)
-  if chance <= 15 then
-    priceadd = priceadd + random_float(-1.5, 1.5)
+  -- global dip event, rolled once per tick for all stocks
+  local globP = math.random()
+  local globD = 0
+  if math.random() < 0.1 + 0.1 * dragonboost then
+    globD = (math.random() - 0.5) * 2
   end
 
-  chance = math.random(1,100)
-  if chance <= 3 then
-    priceadd = priceadd + random_float(-5,5)
-  end
-
-  chance = math.random(1,100)
-  if chance <= 10 then
-    delta = delta + random_float(-0.15, 0.15)
-  end
+  delta = delta * (0.97 + 0.01 * dragonboost)
 
   if modeid == 0 then
-    delta = delta - (delta*0.05)
-    delta = delta + random_float(-0.025, 0.025)
+    delta = delta * 0.95
+    delta = delta + 0.05 * (math.random() - 0.5)
   elseif modeid == 1 then
-    delta = delta - (delta*0.01)
-    delta = delta + random_float(-0.005, 0.045)
+    delta = delta * 0.99
+    delta = delta + 0.05 * (math.random() - 0.1)
   elseif modeid == 2 then
-    delta = delta - (delta*0.01)
-    delta = delta + random_float(-0.045, 0.005)
+    delta = delta * 0.99
+    delta = delta - 0.05 * (math.random() - 0.1)
   elseif modeid == 3 then
-    priceadd = priceadd + random_float(0,5)
-    delta = delta + random_float(-0.015, 0.135)
-    chance = math.random(1,100)
-    if chance <= 30 then
-      priceadd = priceadd + random_float(-7,3)
-      delta = delta + random_float(-0.05, 0.05)
-    end
+    delta = delta + 0.15 * (math.random() - 0.1)
+    price = price + math.random() * 5
   elseif modeid == 4 then
-    priceadd = priceadd + random_float(-5,0)
-    delta = delta + random_float(-0.135, 0.015)
-    chance = math.random(1,100)
-    if chance <= 30 then
-      priceadd = priceadd + random_float(-3,7)
-      delta = delta + random_float(-0.05, 0.05)
-    end
+    delta = delta - 0.15 * (math.random() - 0.1)
+    price = price - math.random() * 5
   elseif modeid == 5 then
-    delta = delta + random_float(-0.15, 0.15)
-    chance = math.random(1,100)
-    if chance <= 50 then
-      priceadd = priceadd + random_float(-5,5)
+    delta = delta + 0.3 * (math.random() - 0.5)
+  end
+
+  price = price + (resting - price) * 0.01
+
+  if globD ~= 0 and math.random() < globP then
+    price = price - (1 + delta * math.random() ^ 3 * 7) * globD
+    price = price - globD * (1 + math.random() ^ 3 * 7)
+    delta = delta + globD * (1 + math.random() * 4)
+    ttmc = 0
+  end
+
+  price = price + (random_float(-1, 1)) ^ 11 * 3
+  delta = delta + 0.1 * (math.random() - 0.5)
+  if math.random() < 0.15 then
+    price = price + (math.random() - 0.5) * 3
+  end
+  if math.random() < 0.03 then
+    price = price + (math.random() - 0.5) * (10 + 10 * dragonboost)
+  end
+  if math.random() < 0.1 then
+    delta = delta + (math.random() - 0.5) * (0.3 + 0.2 * dragonboost)
+  end
+  if modeid == 5 then
+    if math.random() < 0.5 then
+      price = price + (math.random() - 0.5) * 10
     end
-    chance = math.random(1,100)
-    if chance <= 20 then
-      delta = random_float(-1,1)
+    if math.random() < 0.2 then
+      delta = (math.random() - 0.5) * (2 + 6 * dragonboost)
     end
   end
+  if modeid == 3 and math.random() < 0.3 then
+    delta = delta + (math.random() - 0.5) * 0.1
+    price = price + (math.random() - 0.7) * 10
+  end
+  if modeid == 3 and math.random() < 0.03 then
+    modeid = 4
+    modename = "fast fall"
+  end
+  if modeid == 4 and math.random() < 0.3 then
+    delta = delta + (math.random() - 0.5) * 0.1
+    price = price + (math.random() - 0.3) * 10
+  end
+
+  if price > (100 + (banklevel - 1) * 3) and delta > 0 then
+    delta = delta * 0.9
+  end
+
+  price = price + delta
+  if price < 5 then
+    price = price + (5 - price) * 0.5
+  end
+  if price < 5 and delta < 0 then
+    delta = delta * 0.95
+  end
+  price = math.max(price, 1)
 end
 
 function modechanger()
-  if ttmc == 0 then
-    chance = math.random()*100
-    if modeid == 0 or modeid == 1 or modeid == 2 or modeid == 5 then
-      if chance <= 12.5 then
-        modeid = 0
-        modename = "stable"
-      elseif chance <= 37.5 and chance >= 12.5 then
-        modeid = 1
-        modename = "slow rise"
-      elseif chance <= 62.5 and chance >= 37.5 then
-        modeid = 2
-        modename = "slow fall"
-      elseif chance <= 75 and chance >= 62.5 then
-        modeid = 3
-        modename = "fast rise"
-      elseif chance <= 87.5 and chance >= 75 then
-        modeid = 4
-        modename = "fast fall"
-      elseif chance <= 100 and chance >= 87.5 then
-        modeid = 5
-        modename = "chaotic"
-      end
-    elseif modeid == 3 or modeid == 4 then
-      if chance <= 70 then
-        modeid = 5
-        modename = "chaotic"
-      else
-        chance = math.random()*100
-        if chance <= 12.5 then
-          modeid = 0
-          modename = "stable"
-        elseif chance <= 37.5 and chance >= 12.5 then
-          modeid = 1
-          modename = "slow rise"
-        elseif chance <= 62.5 and chance >= 37.5 then
-          modeid = 2
-          modename = "slow fall"
-        elseif chance <= 75 and chance >= 62.5 then
-          modeid = 3
-          modename = "fast rise"
-        elseif chance <= 87.5 and chance >= 75 then
-          modeid = 4
-          modename = "fast fall"
-        elseif chance <= 100 and chance >= 87.5 then
-          modeid = 5
-          modename = "chaotic"
-        end
-      end
+  ttmc = ttmc - 1
+  if ttmc <= 0 then
+    ttmc = math.floor(10 + math.random() * (690 - 200 * dragonboost))
+    if math.random() < dragonboost and math.random() < 0.5 then
+      modeid = 5
+    elseif math.random() < 0.7 and (modeid == 3 or modeid == 4) then
+      modeid = 5
+    else
+      modeid = choose({0, 1, 1, 2, 2, 3, 4, 5})
     end
-    ttmc = math.random(1,70)
+    modename = modenames[modeid + 1]
   end
 end
-
--- add delta to price
-price = price + delta
 
 modeidcreator()
 changevalue()
 modechanger()
-
--- final calcs
-price = price + priceadd
-price = math.max(1,price)
-if price < 5 then
-  price = price + (5-price)/2
-  if delta < 0 then
-    delta = delta*0.95
-  end
-end
-
-chance = math.random(1,100)
-if chance <= 3 and modeid == 3 then
-  modeid = 4
-  modename = "fast fall"
-end
-
-ttmc = ttmc - 1
 
 print("price: " .. price .. "\nmode: " .. modename .. "\ntime to mode change: " .. ttmc .. "\ndelta: " .. delta)
